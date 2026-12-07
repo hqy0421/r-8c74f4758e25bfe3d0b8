@@ -2,7 +2,7 @@ import { showClassroom } from "./classroom.js";
 
 const byId = (id) => document.getElementById(id);
 const put = (id, content) => { byId(id).textContent = content; };
-const state = { current: null, exercise: null, pending: false };
+const state = { current: null, exercise: null, pending: false, onset: null };
 
 async function api(path, data) {
   const options = data === undefined ? {} : {
@@ -108,6 +108,13 @@ class Player {
     this.seek(start);
   }
 
+  // Park the playhead on a frame; the next 播放 press starts from this position.
+  startAt(index) {
+    this.pause();
+    this.window = [index, this.frames.length];
+    this.seek(index);
+  }
+
   seek(index) {
     this.index = index;
     this.slider.value = index;
@@ -189,6 +196,74 @@ async function showCandidate() {
     })));
 }
 
+function wristButton(wrist) {
+  const head = wrist.label + "起动帧";
+  if (wrist.evidence !== "detected" || wrist.frame === null) {
+    const disabled = node("button", head + " · 证据不足");
+    disabled.type = "button";
+    disabled.disabled = true;
+    disabled.title = wrist.reason;
+    return disabled;
+  }
+  const btn = button(head + " · 帧 " + (wrist.frame + 1) + " · " + wrist.at + " ms", () => {
+    source.segment(wrist.frame, Math.min(wrist.frame + 4, source.frames.length));
+  });
+  btn.title = "定位到该腕在源片中的原片起动帧";
+  return btn;
+}
+
+function renderOnsetPanel(onset) {
+  state.onset = onset;
+  const panel = byId("onset-panel");
+  panel.hidden = false;
+  const heading = node("h3", "起动顺序 · " + onset.label);
+  const summary = node("p", "note");
+  summary.className = "note";
+  summary.textContent = onset.reason ||
+    ("按各腕离开静止位的首个持续运动帧判定，同时起动容差 " + onset.tolerance_ms +
+     " ms（相对本片中位帧间隔）。");
+  const jumps = node("div");
+  jumps.className = "actions onset-jumps";
+  jumps.append(...onset.wrists.map(wristButton));
+
+  const editor = node("div");
+  editor.className = "onset-editor";
+  const editorTitle = node("p", "教师改定起动帧（留空表示采用检测值）：");
+  editorTitle.className = "note";
+  editor.append(editorTitle);
+  for (const wrist of onset.wrists) {
+    const label = node("label");
+    label.append(wrist.label + "起动帧（1 起算）");
+    const input = node("input");
+    input.type = "number";
+    input.min = 1;
+    input.max = state.current.clip.frames.length;
+    input.id = "onset-" + wrist.side;
+    if (wrist.frame !== null) input.placeholder = String(wrist.frame + 1);
+    else input.placeholder = "证据不足";
+    label.append(input);
+    editor.append(label);
+  }
+  panel.replaceChildren(heading, summary, jumps, editor);
+}
+
+function readConfirmedOnset() {
+  if (!state.onset) return null;
+  const onset = {};
+  for (const wrist of state.onset.wrists) {
+    const input = byId("onset-" + wrist.side);
+    const raw = input?.value.trim();
+    if (!raw) continue;
+    const oneBased = Number(raw);
+    if (!Number.isInteger(oneBased) || oneBased < 1 ||
+        oneBased > state.current.clip.frames.length) {
+      throw new Error(wrist.label + "起动帧须是 1 至 " + state.current.clip.frames.length + " 的整数帧号");
+    }
+    onset[wrist.side] = oneBased - 1; // API uses zero-based frame indexes.
+  }
+  return onset;
+}
+
 async function inspect(id, title, note = "") {
   state.current = await api("/clips/" + id);
   source.load(state.current.clip);
@@ -202,6 +277,7 @@ async function inspect(id, title, note = "") {
   byId("rationale").value = "";
   byId("confirmed-word").value = "";
   await showCandidate();
+  renderOnsetPanel(state.current.onset);
   byId("analysis").hidden = false;
 }
 
@@ -218,17 +294,22 @@ async function showReviews() {
   const rows = records.map((record) => {
     const box = node("article");
     box.className = "record";
+    const onset = record.onset_frames || {};
+    const frameText = (side, label) =>
+      onset[side] === null || onset[side] === undefined
+        ? label + "证据不足" : label + "帧 " + (onset[side] + 1);
     box.append(
       node("h3", "#" + record.id + " · " + record.outcome + " · " + record.word.label),
       node("p", "当时首选：" + (record.proposed?.label ?? "无") + " · " +
            record.clip_id.slice(0, 12) + (record.rationale ? " · " + record.rationale : "")),
+      node("p", "确认起动位置：" + frameText("left", "左腕") + " · " + frameText("right", "右腕")),
       button("回看源片", () => run(() => inspect(record.clip_id, "确认 #" + record.id + " 的源片"))),
       button("生成并打开练习", () => run(async () => {
         const exercise = await api("/exercises", { review_id: record.id });
         await listExercises();
         await openExercise(exercise.id);
         view("student");
-        status("练习已就绪");
+        status("练习已就绪，从确认的动作位置播放");
       })),
     );
     return box;
@@ -249,6 +330,8 @@ async function openExercise(id) {
   state.exercise = exercise;
   byId("exercise-list").value = exercise.id;
   sections("segments", exercise.segments, student);
+  // Replay opens on the action position the teacher confirmed, not frame zero.
+  student.startAt(exercise.start_frame ?? 0);
   byId("answers").replaceChildren(...exercise.choices.map((choice) =>
     button(choice.label, () => run(async () => {
       const result = await api("/exercises/" + state.exercise.id + "/answer", { choice: choice.id });
@@ -290,7 +373,7 @@ byId("review-form").onsubmit = (event) => {
   run(async () => {
     const record = await api("/reviews", {
       clip_id: state.current.id, word_id: byId("confirmed-word").value,
-      rationale: byId("rationale").value,
+      rationale: byId("rationale").value, onset: readConfirmedOnset(),
     });
     await showReviews();
     status("已确认 " + record.word.label + " · " + record.outcome);

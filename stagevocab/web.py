@@ -37,7 +37,8 @@ class Studio:
     def inspect(self, clip):
         return {"clip": clip.record(), "id": clip.identity,
                 "phases": [part.record() for part in phases(clip)],
-                "ranking": self.suggestions.for_clip(clip)}
+                "ranking": self.suggestions.for_clip(clip),
+                "onset": self.suggestions.onset(clip)}
 
     def route(self, method, path, query, data):
         if path.startswith("/api/classroom/"):
@@ -73,7 +74,9 @@ class Studio:
                 clip_id = data.get("clip_id")
                 if not isinstance(clip_id, str):
                     raise ValueError("需要源片标识")
-                return self.reviews.confirm(clip_id, data.get("word_id"), data.get("rationale", ""))
+                return self.reviews.confirm(clip_id, data.get("word_id"),
+                                            data.get("rationale", ""),
+                                            data.get("onset"))
             if path == "/api/exercises":
                 return self.practice.create(positive_int(data.get("review_id")))
             if len(bits) == 4 and bits[:2] == ["api", "exercises"] and bits[3] == "answer":

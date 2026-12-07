@@ -79,6 +79,21 @@ canvas {
 output { font: .75rem ui-monospace, monospace; min-width: 8ch; }
 .evidence { display: grid; gap: .35rem; }
 .evidence button { text-align: left; font-size: .84rem; }
+.onset-panel {
+  margin-top: .8rem;
+  padding-top: .7rem;
+  border-top: 1px solid var(--line);
+}
+.onset-panel h3 { margin-bottom: .3rem; }
+.onset-jumps { margin: .5rem 0; }
+.onset-jumps button:disabled {
+  cursor: not-allowed;
+  opacity: .65;
+  background: #f4ece6;
+  border-style: dashed;
+}
+.onset-editor { display: flex; gap: .8rem; flex-wrap: wrap; align-items: end; }
+.onset-editor label { flex: 1 1 9rem; }
 .record { border-top: 1px solid var(--line); padding: .85rem 0; }
 .record p { margin-bottom: .45rem; }
 #status { color: var(--teal); min-height: 1.5rem; }

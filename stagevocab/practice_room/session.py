@@ -28,11 +28,17 @@ class PracticeRoom:
         choices = sorted([target, top_rival, *other[:1]], key=lambda word:
                          hashlib.sha256(f"{review_id}/{word['id']}".encode()).digest())
         contrast = self.suggestions.contrast(target["id"], top_rival["id"])
+        confirmed = review.get("onset_frames") or {"left": None, "right": None}
+        known = [value for value in confirmed.values() if value is not None]
+        # The practice replay opens on the teacher-confirmed action position:
+        # the earliest wrist onset that survived confirmation.
+        start_frame = min(known) if known else 0
         data = {
             "review_id": review_id, "clip_id": review["clip_id"], "answer": target,
             "segments": [part.record() for part in phases(source)],
             "choices": [{"id": word["id"], "label": word["label"]} for word in choices],
             "contrast": contrast,
+            "onset_frames": confirmed, "start_frame": start_frame,
         }
         with self.library.write() as db:
             db.execute("INSERT OR IGNORE INTO exercises (review_id, data) VALUES (?, ?)",
@@ -53,6 +59,8 @@ class PracticeRoom:
             "id": exercise_id, "clip_id": data["clip_id"], "choices": data["choices"],
             "segments": [{key: part[key] for key in ("name", "start", "stop")}
                          for part in data["segments"]],
+            "onset_frames": data.get("onset_frames", {"left": None, "right": None}),
+            "start_frame": data.get("start_frame", 0),
         }
 
     def list(self):
